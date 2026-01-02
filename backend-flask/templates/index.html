@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Monitoreo Modbus con Alarmas</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231f2937'/%3E%3Ctext x='32' y='38' font-size='28' text-anchor='middle' fill='%23ffffff' font-family='Arial'%3ES%3C/text%3E%3C/svg%3E" />
+
+    <!-- Google Font deshabilitado para modo offline; usa sistema o agrega fuente local en /static/vendor/fonts/inter.css -->
+    <!--
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    -->
+
+    <!-- Tailwind CSS (Local Build) -->
+    <!-- CRÍTICO: Flask buscará este archivo en la carpeta 'static' -->
+    <link
+      href="{{ url_for('static', filename='output.css') }}"
+      rel="stylesheet"
+    />
+    <!-- Fuente Inter local (opcional) -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fonts/inter.css') }}" />
+
+    <!-- Librería de gráficos: se carga dinámicamente vía CDN en los scripts -->
+
+    <!-- Librería Socket.IO (CDN) -->
+    <script defer src="{{ url_for('static', filename='vendor/echarts/echarts.min.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
+
+    <style>
+      /* amCharts requiere que su contenedor tenga dimensiones fijas */
+      #realTimeChartDiv {
+        width: 100%;
+        height: 100%; /* El contenedor padre (#chart-container) define altura */
+      }
+      #chart-container {
+        width: 100%;
+        height: 90%;
+        margin: auto;
+      }
+      /* Asegura que el sidebar se apile por encima de todo y sea overlay fijo */
+      #sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        height: 100vh;
+        z-index: 2147483647; /* max safe */
+      }
+
+      /* Estilos para la transición de entrada y salida */
+      .popup-container {
+        transition: opacity 0.3s ease-in-out, visibility 0.3s ease-in-out;
+      }
+      .hidden-popup {
+        opacity: 0;
+        visibility: hidden;
+      }
+      .gauge { --size: 120px; --thickness: 14px; --val: 0; width: var(--size); height: var(--size); border-radius: 50%; background: conic-gradient(#10b981 calc(var(--val)*1%), #e5e7eb 0); position: relative; }
+      .gauge-inner { position:absolute; inset: var(--thickness); background: white; border-radius:50%; }
+      .gauge-label { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-weight:600; }
+      /* Extensión ligera solo para MANUAL */
+      .manual-extended { min-height: 200px; padding-top: 10px !important; padding-bottom: 12px !important; }
+    </style>
+  </head>
+  <!-- La clase font-[Inter] ya está en el body para aplicar la fuente -->
+  <body class="bg-gray-100 font-sans text-sm">
+    <div class="flex h-screen  ">
+      <!-- Sidebar -->
+      <aside
+        id="sidebar"
+        class="w-64 bg-gray-800 text-white transition-all duration-300 flex flex-col"
+      >
+        <div class="p-4 flex justify-between items-center ">
+          <div class="flex items-center">
+            <img
+              src="{{ url_for('static', filename='img/voxanalyzer.png') }}"
+              alt="Logo"
+              class="h-8 w-auto"
+            />
+            <span class="ml-2 text-xl font-semibold sidebar-text text-red-600 "
+              >SIOP</span
+            >
+          </div>
+          <button
+            id="collapse-btn"
+            class="p-1 rounded-md hover:bg-gray-700 focus:outline-none"
+          >
+            <!-- Icono de flechas para colapsar/expandir -->
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              class="h-6 w-6 transition-transform duration-300"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M11 19l-7-7 7-7m8 14l-7-7 7-7"
+              />
+            </svg>
+          </button>
+        </div>
+        <nav class="mt-5 px-2 flex-1 overflow-y-auto">
+          <div class="space-y-1">
+             <a
+                  href="#/"
+                  class="group flex items-center px-2 py-2 text-sm font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+                >
+                 <svg class="mr-3 h-6 w-6 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+  <path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25" />
+</svg>
+                <span class="sidebar-text">Monitoreo</span>
+                </a>
+            <!-- alarmas Section -->
+            <div class="space-y-1">
+              <button
+                class="dropdown-btn w-full flex items-center px-2 py-2 text-base font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+              >
+               <svg  class="mr-3 h-6 w-6 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+  <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0M3.124 7.5A8.969 8.969 0 0 1 5.292 3m13.416 0a8.969 8.969 0 0 1 2.168 4.5" />
+</svg>
+
+
+                <span class="sidebar-text">Alarms</span>
+                <svg
+                  class="ml-auto h-5 w-5 transform transition-transform duration-200 dropdown-arrow"
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill-rule="evenodd"
+                    d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+              <div class="dropdown-content hidden pl-10 space-y-1">
+               
+                <a
+                  href="#/alarm-config"
+                  class="sidebar-link group flex items-center px-2 py-2 text-sm font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+                >
+                <svg class="mr-3 h-6 w-6 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+  <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
+</svg>
+
+                 Config
+                </a>
+                
+                <a
+                  href="#/alarm-log"
+                  class="sidebar-link group flex items-center px-2 py-2 text-sm font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+                >
+                <svg class="mr-3 h-6 w-6 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+  <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+</svg>
+
+                  Logs
+                </a>
+               
+              
+           
+              </div>
+            </div>
+
+            <!-- Products Section -->
+            <div class="space-y-1">
+                 <a
+                  href="#/pid"
+                  class="group flex items-center px-2 py-2 text-sm font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+                >
+                  <svg
+                  class="mr-3 h-6 w-6 text-gray-400"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
+                  />
+                </svg>
+                 <span class="sidebar-text">PID</span>
+                </a>
+              
+            
+              <a
+                  href="#/trend"
+                  class="group flex items-center px-2 py-2 text-sm font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+                >
+                 <svg
+                class="mr-3 h-6 w-6 text-gray-400"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                />
+              </svg>
+                <span class="sidebar-text">Trend</span>
+                </a>
+          
+
+            <!-- Reports -->
+            <a
+              href="#/reports"
+              class="group flex items-center px-2 py-2 text-base font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+            >
+              <svg class="mr-3 h-6 w-6 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25ZM6.75 12h.008v.008H6.75V12Zm0 3h.008v.008H6.75V15Zm0 3h.008v.008H6.75V18Z" />
+</svg>
+
+              <span class="sidebar-text">Reports</span>
+            </a>
+              <!-- Settings -->
+            <a
+              href="#/reports"
+              data-roles="admin"
+              class="sidebar-link group flex items-center px-2 py-2 text-base font-medium rounded-md text-gray-300 hover:bg-gray-700 hover:text-white"
+            >
+              <svg
+                class="mr-3 h-6 w-6 text-gray-400"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                />
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                />
+              </svg>
+              <span class="sidebar-text">Settings</span>
+            </a>
+          </div>
+
+          <!-- Botón para Abrir el Pop-up -->
+          <button
+            id="openPopupBtn"
+            class="px-3 py-3 bg-indigo-600 text-white font-bold text-md rounded-xl shadow-lg hover:bg-indigo-700 transition duration-300 transform hover:scale-105"
+          >
+            Ver
+          </button>
+
+          <!--
+    === Contenedor del Pop-up (Overlay) ===
+    - fixed inset-0: Cubre toda la pantalla
+    - z-50: Siempre visible
+    - flex justify-center items-center: Centra el contenido
+    -->
+          <div
+            id="popupContainer"
+            class="popup-container hidden-popup fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50"
+          >
+            <!--
+        === Contenido del Pop-up (La Tarjeta) ===
+        - max-w-lg: Ancho máximo grande para la imagen
+        - w-full: Ocupa todo el ancho en móviles
+        - bg-white: Fondo de la tarjeta (para enmarcar la imagen)
+        -->
+            <div
+              class="bg-white rounded-2xl shadow-2xl max-w-xl w-full mx-4 overflow-hidden transform transition-all duration-300 scale-100"
+            >
+              <!-- Imagen Centrada -->
+              <img
+                id="popupImage"
+                src="{{ url_for('static', filename='img/APPCASING.jpg') }}"
+                alt="Imagen de Referencia"
+                onerror="this.onerror=null;this.src='https://placehold.co/400x250/cccccc/000000?text=Error+al+cargar'"
+                class="w-full h-auto object-cover"
+              />
+
+              <!-- Pie de imagen o área de botones -->
+              <div
+                class="p-4 sm:p-6 flex justify-between items-center bg-gray-50"
+              >
+                <p id="popupText" class="text-sm text-gray-600 font-medium">
+                  imagen de referencia APP CASING
+                </p>
+
+                <!-- Botón de Cerrar -->
+                <button
+                  id="closePopupBtn"
+                  class="flex items-center space-x-2 px-4 py-2 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600 transition duration-300"
+                >
+                  <span>Cerrar</span>
+                  <svg
+                    class="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M6 18L18 6M6 6l12 12"
+                    ></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </nav>
+        <div class="mt-auto p-4 border-t border-gray-700">
+          <div class="flex items-center">
+            <img
+              class="h-8 w-8 rounded-full"
+              src="{{ url_for('static', filename='img/User.jpg') }}"
+              alt="User"
+            />
+            <div class="ml-3">
+              <p class="text-sm font-medium text-white sidebar-text">
+                Luis Jimenez
+              </p>
+              <p class="text-xs font-medium text-gray-400 sidebar-text">
+                View Profile
+              </p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Content (Usamos overflow-y-auto para permitir el scroll si el contenido es largo) -->
+      <main id="dashboard-content" class="flex-1 bg-gray-100 p-2 overflow-hidden h-screen flex flex-col relative">
+        <div class="grid grid-cols-5 gap-2 main-grid-area flex-1 pb-6" style="grid-template-rows: 7vh 25vh 40vh minmax(0, 1fr);">
+          <!-- grip 1 -->
+          <div
+            class="col-span-3 border border-gray-300 flex items-center justify-center rounded-xl shadow-lg bg-white h-full"
+          >
+            <div class="flex items-center">
+              <h2 class="text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-rose-600 via-red-400 to-orange-500">
+                Integral Production Optimization System (SIOP)
+              </h2>
+            </div>
+          </div>
+          <!-- grip 2 (Selector de Modo) -->
+          <div
+            class="col-span-2 border border-gray-300 col-start-4 flex items-center justify-center rounded-xl shadow-lg bg-white h-full"
+          >
+            <div class="flex items-center gap-3">
+              <h1 class="text-base font-medium text-gray-700">Mode:</h1>
+              
+              <!-- Toggle Switch (Modified Width for Auto/Manual) -->
+              <div class="flex items-center">
+                <input
+                  type="checkbox"
+                  id="modeToggle"
+                  class="hidden"
+                />
+                <label
+                  for="modeToggle"
+                  id="modeLabel"
+                  class="select-none relative inline-flex h-8 w-36 items-center rounded-full transition-colors duration-200 cursor-pointer bg-[#E6E6E6]"
+                >
+                  <span
+                    id="modeText"
+                    class="absolute w-full text-[10px] font-bold uppercase tracking-wider transition-all duration-200 text-right pr-3 text-gray-500"
+                  >
+                    MANUAL
+                  </span>
+                  <span
+                    id="modeBall"
+                    class="inline-block w-6 h-6 transform rounded-full bg-white transition-transform duration-200 translate-x-1 shadow"
+                  ></span>
+                </label>
+              </div>
+            </div>
+            
+            <div class="flex items-center gap-2 mt-2 sm:mt-0">
+              <h1 class="text-base font-medium text-gray-700">Panel:</h1>
+              <select
+                id="panelSelect"
+                class="block w-32 text-xs font-medium transition duration-75 border border-gray-300 rounded-lg shadow-sm h-8 p-1 focus:border-indigo-600 focus:ring-1 focus:ring-inset focus:ring-indigo-600 bg-gray-50 text-gray-700"
+              >
+                <option value="APP CASING" selected>APP CASING</option>
+                <option value="APP GAS">APP GAS</option>
+              </select>
+            </div>
+          </div>
+          <!-- grip 3 -->
+          <div
+            class="border border-gray-300 p-1 rounded-xl shadow-lg bg-white h-full overflow-hidden"
+          >
+            <div class="w-full h-full flex flex-row items-center justify-center gap-1">
+              <div class="flex-1 flex items-center justify-center min-w-0">
+                <img src="/static/img/valve.png" alt="Icono Válvula" class="max-h-20 object-contain opacity-90" />
+              </div>
+              <div class="flex-1 flex flex-col items-center justify-center p-1 relative z-10 min-w-0">
+                <h4 class="text-xs font-semibold text-gray-800 mb-1 text-center whitespace-nowrap">
+                  Señal de Control (AO-01)
+                </h4>
+                <div class="p-1 w-full max-w-[180px] flex flex-col items-center justify-center text-center bg-white border border-gray-300 rounded-lg shadow-sm mb-1">
+                  <span id="ao01Value" class="text-lg font-mono text-gray-900 leading-tight">--.- %</span>
+                </div>
+                 <div id="ao01ManualControls" class="w-full flex flex-wrap items-center justify-center gap-1 mt-0" style="display:none;">
+                    <input id="ao01Input" type="number" step="0.1" min="0" max="100" class="w-12 h-6 border rounded px-1 text-xs" placeholder="%" />
+                    <button id="ao01ApplyBtn" class="px-2 py-1 text-xs rounded bg-indigo-600 text-white hover:bg-indigo-700 h-6 flex items-center">Aplicar</button>
+                  </div>
+                <p class="mt-1 text-[10px] text-gray-500 text-center leading-none">Potencia aplicada %</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- grip 4 - Contenedor con Grid Interno CENTRADO -->
+          <div
+            class="col-span-3 border border-indigo-500 p-2 bg-indigo-50/50 rounded-xl shadow-lg h-full"
+          >
+            <!-- Outer Container (Matches the light gray background and general card shape) -->
+            <!-- Adjusted min-h-screen to min-h-[90vh] for better centering -->
+            <div class="w-full flex items-center justify-center">
+              <!-- Dashboard Card Container (This is the main white container with rounded corners from the image) -->
+              <!-- Adjusted max-w-5xl to max-w-7xl for better large screen utilization -->
+              <div id="centerDashboardCard" class="w-full max-w-7xl rounded-xl shadow-2xl bg-white p-2 h-auto">
+                <!-- Main 3-Column Grid Layout -->
+                <!-- Adjusted gap-8 to gap-10 for more breathing room -->
+                <div
+                  class="grid grid-cols-3 gap-6 items-center justify-center"
+                >
+                  <!-- 1. Left Gauge: Tubing Pressure (PSI) -->
+                  <div id="gauge-psi" class="col-span-1 flex justify-center">
+                     <div class="flex flex-col items-center">
+              <div id="gauge-test3" class="gauge">
+                <div class="gauge-inner"></div>
+                <div class="gauge-label"><span id="gauge-test3-value" class="text-lg font-mono">0.0</span></div>
+              </div>
+              <div class="mt-1 text-xs text-gray-600">Test3</div>
+            </div>
+                  </div>
+
+                  <!-- 2. Center Presion Bar Display -->
+                  <div
+                    class="col-span-1 flex flex-col items-center justify-center p-4"
+                  >
+                    <h4 class="text-lg font-semibold text-gray-800 mb-3">
+                      Presion_Casing
+                    </h4>
+                    <div
+                      class="p-2 w-full max-w-[140px] h-[44px] flex items-center justify-center text-center bg-white border border-gray-300 rounded-lg shadow-md"
+                    >
+                      <span id="presionBarValue" class="text-lg font-mono text-gray-900">0.000</span>
+                    </div>
+                  </div>
+
+                  <!-- 3. Right Gauge: Tubing Pressure Reference -->
+                  <div id="gauge-ref" class="col-span-1 flex justify-center">
+                    <div class="flex flex-col items-center">
+              <div id="gauge-test4" class="gauge">
+                <div class="gauge-inner"></div>
+                <div class="gauge-label"><span id="gauge-test4-value" class="text-lg font-mono">0.0</span></div>
+              </div>
+              <div class="mt-1 text-xs text-gray-600">Test4</div>
+            </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- grip 5 -->
+          <div
+            class="col-start-5 border border-gray-300 p-2 rounded-xl shadow-lg bg-white h-full"
+          >
+            <div class="w-full h-full flex flex-col items-center justify-center">
+              <div id="gauge-temperatura" class="w-full h-32"></div>
+              <div class="mt-1 text-xs text-center text-gray-600">Temperatura</div>
+            </div>
+          </div>
+
+          <!-- grip 6 con grafica (AmCharts) -->
+          <div
+            class="col-span-5 border border-gray-300 p-2 rounded-xl shadow-lg bg-white h-full flex flex-col"
+          >
+            <!-- Contenedor del Gráfico: w-full h-full aplicado -->
+            <div class="flex items-center justify-between mb-1 border-b pb-1 shrink-0">
+              <h3 class="text-lg font-bold text-gray-700">Tendencias en Tiempo Real</h3>
+              <div class="flex gap-1">
+                <button onclick="window.setTrendRange && setTrendRange('month')" class="px-2 py-1 text-xs rounded-md bg-gray-100 hover:bg-gray-200 border">Mes</button>
+                <button onclick="window.setTrendRange && setTrendRange('week')" class="px-2 py-1 text-xs rounded-md bg-gray-100 hover:bg-gray-200 border">Semana</button>
+                <button onclick="window.setTrendRange && setTrendRange('day')" class="px-2 py-1 text-xs rounded-md bg-gray-100 hover:bg-gray-200 border">Día</button>
+                <button onclick="window.setTrendRange && setTrendRange('hour')" class="px-2 py-1 text-xs rounded-md bg-gray-100 hover:bg-gray-200 border">Hora</button>
+                <button onclick="window.setTrendRange && setTrendRange('second')" class="px-2 py-1 text-xs rounded-md bg-gray-100 hover:bg-gray-200 border">Seg</button>
+              </div>
+            </div>
+            <div
+              id="chart-container"
+              class="bg-gray-50 rounded-xl shadow-inner w-full flex-1 relative overflow-hidden"
+            >
+              <div id="realTimeChartDiv" class="absolute inset-0 w-full h-full"></div>
+            </div>
+          </div>
+          
+          <!-- grip 7 - Estado de Alarmas (arriba) -->
+          <div class="col-span-5 h-full flex flex-col gap-2 overflow-hidden">
+            <div id="mini-alarm-status" class="flex-1 p-2 bg-white border border-gray-200 rounded-xl shadow-md overflow-hidden text-xs relative h-full"></div>
+          </div>
+        </div>
+        
+        <!-- Estado de Conexión (Footer) -->
+        <div id="status" class="absolute bottom-1 left-0 right-0 mx-auto w-fit text-center text-[10px] font-medium px-3 py-1 rounded-full bg-white/80 shadow-sm backdrop-blur-sm border border-gray-200 z-10">
+          Estado de Conexión: <span id="conn-status" class="text-red-500 font-bold ml-1">Desconectado</span>
+        </div>
+      </main>
+    </div>
+    <script defer src="/static/scripts/modal.js"></script>
+    <script defer src="/static/scripts/presionBar.js"></script>
+    <script defer src="/static/scripts/socket.js"></script>
+    <script defer src="/static/scripts/dashboard-alarms.js"></script>
+    <script defer src="/static/scripts/medidores.js"></script>
+    <script defer src="/static/scripts/dashboard_echarts.js"></script>
+    <script defer src="/static/scripts/gauge_temperatura.js"></script>
+    <script>
+      (function(){
+        const el = document.getElementById('ao01Value');
+        if(!el) return;
+        function norm(s){ return String(s||'').toLowerCase().replace(/\s+/g,'').replace(/[_-]/g,''); }
+        // posibles nombres del tag AO-01
+        const KEYS = ['AO-01','AO_01','AO01','Señal de Control (Potencia)','Señal de Control','Potencia','Control_Signal','AO01_PCT'];
+        function pick(arr){
+          if(!Array.isArray(arr)) return null;
+          return arr.find(r => r && KEYS.some(k => norm(r.nombre||r.tag) === norm(k)));
+        }
+        function update(val){
+          const pct = Math.max(0, Math.min(100, Number(val)));
+          if(Number.isFinite(pct)) {
+            el.textContent = pct.toFixed(1) + ' %';
+            
+            // Agregar color según el valor (verde: cerrado, amarillo: medio, rojo: abierto)
+            el.style.transition = 'color 0.3s ease, transform 0.2s ease';
+            if(pct < 30) {
+              el.style.color = '#10b981'; // verde
+            } else if(pct < 70) {
+              el.style.color = '#f59e0b'; // amarillo
+            } else {
+              el.style.color = '#ef4444'; // rojo
+            }
+            
+            // Pequeña animación de "pulso" cuando cambia
+            el.style.transform = 'scale(1.05)';
+            setTimeout(() => { el.style.transform = 'scale(1)'; }, 200);
+          }
+        }
+        function handle(payload){
+          try{
+            const arr = (typeof payload === 'string') ? JSON.parse(payload) : payload;
+            const f = pick(arr); if(!f) return; update(f.valor);
+          }catch(_){ }
+        }
+        try{ const s = window.socket; if(s && s.on) s.on('update_data', handle); }catch(_){ }
+        window.addEventListener('siop_latest', (ev) => { try{ handle(ev.detail); }catch(_){ } });
+      })();
+    </script>
+    <script>
+      (function(){
+        try{
+          const toggle = document.getElementById('modeToggle');
+          const manualBox = document.getElementById('ao01ManualControls');
+          const aoSpan = document.getElementById('ao01Value');
+          const aoInput = document.getElementById('ao01Input');
+
+          function updateToggleVisuals(isAuto) {
+             const label = document.getElementById('modeLabel');
+             const text = document.getElementById('modeText');
+             const ball = document.getElementById('modeBall');
+             if(!label || !text || !ball) return;
+             if (isAuto) {
+                // AUTOMATIC
+                label.classList.add("bg-[#0E947A]");
+                label.classList.remove("bg-[#E6E6E6]");
+                text.textContent = "AUTOMATIC";
+                text.classList.remove("text-gray-500", "text-right", "pr-3");
+                text.classList.add("text-white", "text-left", "pl-3");
+                ball.style.transform = "translateX(116px)";
+             } else {
+                // MANUAL
+                label.classList.add("bg-[#E6E6E6]");
+                label.classList.remove("bg-[#0E947A]");
+                text.textContent = "MANUAL";
+                text.classList.remove("text-white", "text-left", "pl-3");
+                text.classList.add("text-gray-500", "text-right", "pr-3");
+                ball.style.transform = "translateX(4px)";
+             }
+          }
+
+          function applyModeUI(mode){
+            const m = String(mode||'').toUpperCase();
+            const manual = m === 'MANUAL';
+            const auto = !manual;
+
+            if(toggle) {
+                toggle.checked = auto;
+                updateToggleVisuals(auto);
+            }
+
+            if (manualBox) manualBox.style.display = manual ? '' : 'none';
+            // Mantener el valor visible en ambos modos
+            if (aoSpan) aoSpan.style.display = '';
+            
+            window.modoControl = manual ? 'MANUAL' : 'AUTOMATIC';
+          }
+
+          if (toggle){
+            toggle.addEventListener('change', async (e)=>{
+              const isAuto = e.target.checked;
+              const v = isAuto ? 'AUTOMATIC' : 'MANUAL';
+              applyModeUI(v);
+              try{ await fetch('/api/mode', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mode: v })}); }catch(_){ }
+            });
+            // Sincronizar con servidor
+            (async ()=>{
+              try{
+                const r = await fetch('/api/mode');
+                const j = await r.json();
+                if (j && j.mode){ applyModeUI(j.mode); }
+              }catch(_){ }
+              // Fallback inicial si falla fetch: leer estado actual del checkbox (que empieza unchecked=MANUAL en HTML? no, HTML has no checked attr so MANUAL)
+              // Pero tal vez queramos default AUTOMATIC.
+              // Si falla fetch, la UI se queda como esté. init HTML es "Manual" (unchecked).
+            })();
+          }
+          const btn = document.getElementById('ao01ApplyBtn');
+          if (btn){ btn.addEventListener('click', ()=>{ if (typeof window.applyManualControl === 'function') window.applyManualControl(); }); }
+          // Prefill AO-01 input cuando llega update y estamos en MANUAL
+          window.addEventListener('siop_latest', (ev)=>{
+            try{
+              const arr = Array.isArray(ev.detail) ? ev.detail : [];
+              const it = arr.find(r => String(r.nombre||'') === 'AO-01');
+              const manual = (window.modoControl||'').toUpperCase()==='MANUAL';
+              if (manual && it && aoInput && document.activeElement !== aoInput){
+                const v = Number(it.valor);
+                if (Number.isFinite(v)) aoInput.value = v.toFixed(1);
+              }
+            }catch(_){ }
+          });
+        }catch(_){ }
+      })();
+    </script>
+    <script>
+      (function(){
+        const panelSelect = document.getElementById('panelSelect');
+        const popupImage = document.getElementById('popupImage');
+        const popupText = document.getElementById('popupText');
+
+        // Rutas de imagen generadas por Flask
+        const images = {
+          'APP CASING': "{{ url_for('static', filename='img/APPCASING.jpg') }}",
+          'APP GAS': "{{ url_for('static', filename='img/APPGAS.jpg') }}"
+        };
+
+        if(panelSelect){
+          panelSelect.addEventListener('change', function(e){
+            const val = e.target.value; 
+            if(images[val] && popupImage){
+              popupImage.src = images[val];
+              if(popupText) popupText.textContent = "imagen de referencia " + val;
+            }
+          });
+        }
+      })();
+    </script>
+    {% raw %}
+    <div id="spa-app" class="w-full px-4 mt-4" style="display:none;">
+      <div class="flex items-center justify-between gap-3 mb-3">
+        <h2 class="text-xl font-semibold text-gray-800">SPA</h2>
+        <div class="flex gap-2">
+          <a href="#/" class="px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200">Inicio</a>
+          <a href="#/reports" class="px-3 py-2 rounded-lg text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700">Reportes</a>
+        </div>
+      </div>
+      <div class="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
+        <div class="flex items-center justify-end gap-2 mb-2">
+          <a href="#/logout" id="spa-logout-link" class="hidden px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200">Cerrar sesión</a>
+        </div>
+        <div id="spa-router-view" class="min-h-[120px]">
+          <router-view></router-view>
+        </div>
+      </div>
+    </div>
+    <!-- Vue y Vue Router (Local) -->
+    <script defer src="/static/vendor/vue/vue.global.prod.js"></script>
+    <script defer src="/static/vendor/vue-router/vue-router.global.prod.js"></script>
+    <script defer src="/static/js/spa.js"></script>
+    <script>
+      // Se deshabilita el ocultamiento por roles: mostrar todos los enlaces del sidebar siempre
+      (function(){
+        try{
+          const logout1 = document.getElementById('sidebar-logout');
+          const logout2 = document.getElementById('spa-logout-link');
+          const token = localStorage.getItem('jwt_token') || '';
+          if (logout1) logout1.style.display = token ? '' : 'none';
+          if (logout2) logout2.classList.toggle('hidden', !token);
+        }catch(e){}
+      })();
+    </script>
+    {% endraw %}
+    <!-- Logo Flotante Vox Analyzer -->
+    <img src="{{ url_for('static', filename='img/Logo_vox_home.png') }}" alt="Vox Analyzer" class="fixed bottom-2 right-2 w-20 h-auto opacity-90 hover:opacity-100 transition-opacity z-[999999]" />
+  </body>
+</html>

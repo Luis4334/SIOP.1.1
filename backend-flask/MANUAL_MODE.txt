@@ -1,0 +1,14 @@
+# MODO MANUAL - INSTRUCCIONES
+
+Cuando el sistema está en modo MANUAL:
+1. El PID NO se ejecuta (no calcula, no escribe)
+2. El usuario puede establecer manualmente el valor de AO-01
+3. El valor manual se guarda en la base de datos
+4. El valor manual NO debe ser sobrescrito por nada
+
+Cuando el sistema está en modo AUTOMATIC:
+1. El PID se ejecuta normalmente
+2. El PID calcula y escribe a AO-01
+3. El usuario NO puede cambiar AO-01 manualmente
+
+El estado del modo (MANUAL/AUTOMATIC) se guarda en server_state.json y se restaura al reiniciar.
